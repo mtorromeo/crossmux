@@ -575,19 +575,35 @@ bool BookMetadataCache::load() {
   auto nextWindowStarts = windowCount ? makeUniqueNoThrow<uint32_t[]>(windowCount) : nullptr;
   if (windowCount && !nextWindowStarts)
     LOG_ERR("BMC", "OOM: sparse spine sizes (%u bytes)", static_cast<unsigned>(windowCount * sizeof(uint32_t)));
+  // The cumulative sizes are running totals, so windowStarts[w] is the cumulative size of spine
+  // w*SIZE_WINDOW-1 and bookSize is that of the last spine. Read only those entries, located
+  // through the spine LUT, instead of scanning every spine: a sequential scan costs ~5 SdFat
+  // calls per spine and took tens of seconds on large books.
+  const auto readCumulativeAt = [&](size_t spineIndex, uint32_t& cumulative) -> bool {
+    uint32_t spinePos = 0;
+    if (!bookFile.seek(nextLutOffset + sizeof(uint32_t) * spineIndex) || !serialization::readPod(bookFile, spinePos) ||
+        spinePos >= fileSize || !bookFile.seek(spinePos)) {
+      return false;
+    }
+    bool linear = true;
+    return readSpineCumulativeSize(bookFile, cumulative, linear);
+  };
+
   uint32_t nextBookSize = 0;
-  if (!bookFile.seek(nextLutOffset + lutSize)) {
+  if (nextSpineCount > 0 && !readCumulativeAt(nextSpineCount - 1, nextBookSize)) {
+    LOG_ERR("BMC", "Cache spine entry %u is truncated", static_cast<unsigned>(nextSpineCount - 1));
     invalidateCorruptCache();
     return false;
   }
-  for (uint16_t i = 0; i < nextSpineCount; ++i) {
-    if (nextWindowStarts && i % SIZE_WINDOW == 0) nextWindowStarts[i / SIZE_WINDOW] = nextBookSize;
-    bool linear = true;
-    if (!readSpineCumulativeSize(bookFile, nextBookSize, linear)) {
-      LOG_ERR("BMC", "Cache spine entry %u is truncated", i);
+  if (nextWindowStarts) nextWindowStarts[0] = 0;
+  for (size_t window = 1; window < windowCount; ++window) {
+    uint32_t windowStart = 0;
+    if (!readCumulativeAt(window * SIZE_WINDOW - 1, windowStart)) {
+      LOG_ERR("BMC", "Cache spine entry %u is truncated", static_cast<unsigned>(window * SIZE_WINDOW - 1));
       invalidateCorruptCache();
       return false;
     }
+    if (nextWindowStarts) nextWindowStarts[window] = windowStart;
   }
 
   lutOffset = nextLutOffset;
