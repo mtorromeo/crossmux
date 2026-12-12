@@ -240,6 +240,24 @@ TEST_F(CssParserTest, PartialCacheIsValidatedDuringInspection) {
   EXPECT_EQ(writer.inspectCache(), CssParser::CacheStatus::Invalid);
 }
 
+TEST_F(CssParserTest, RuleLimitStopIsCachedAsCompleteAndReloads) {
+  // More distinct selectors than MAX_RULES: the cap stops the parse, which a retry cannot change.
+  std::string css;
+  for (int i = 0; i < 1600; ++i) {
+    css += ".c" + std::to_string(i) + " { font-weight: bold; }\n";
+  }
+
+  CssParser writer(cachePath());
+  ASSERT_EQ(loadCss(writer, css), CssParser::ParseResult::Partial);
+  ASSERT_TRUE(writer.partialOnlyByRuleLimit());
+  ASSERT_TRUE(writer.saveToCache(true));
+  EXPECT_EQ(writer.inspectCache(), CssParser::CacheStatus::Complete);
+
+  CssParser reader(cachePath());
+  EXPECT_EQ(reader.loadFromCache(), CssParser::CacheLoadResult::Complete);
+  EXPECT_EQ(reader.ruleCount(), 1500u);
+}
+
 TEST_F(CssParserTest, CompleteCacheDefersPayloadValidationToHydration) {
   CssParser writer(cachePath());
   ASSERT_EQ(loadCss(writer, ".a { font-weight: bold; }\n"), CssParser::ParseResult::Complete);

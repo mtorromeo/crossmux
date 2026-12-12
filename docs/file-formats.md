@@ -174,6 +174,13 @@ CSS cache version 19 extends the serialized `font-style` and `font-weight` enum
 bytes with value 2 for `inherit` (0 normal, 1 italic/bold), so an explicit
 inheritance survives the cache and resolves against the parent style.
 
+The CSS cache flags byte is unchanged in layout. Bit 0 (`PARTIAL`) is set only when
+the parse can gain rules on retry, such as a memory or input stop. A parse that
+stops only at the fixed rule cap (`MAX_RULES`, 1500) is written as complete, because
+a retry would stop at the same rule. Caches written before this change keep bit 0
+and are retried once, then rewritten. Changing `MAX_RULES` must also bump
+`CSS_CACHE_VERSION`.
+
 ### Versions 82 / 83
 
 Adds a one-byte `bool verticalBottomAlign` immediately after
